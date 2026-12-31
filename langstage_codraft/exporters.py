@@ -34,6 +34,10 @@ EMU_PER_PX = 9525  # 914400 EMU/inch at 96 px/inch
 
 
 # ------------------------------------------------------------------ inline markdown
+_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+_CODE_OR_ESCAPE = re.compile(r"`[^`]+`|" + _ESCAPE.pattern)
+
+
 _INLINE = re.compile(
     r"(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|`[^`]+`|\[[^\]]+\]\([^)]+\)|~~[^~]+~~"
     # Superscript and subscript, as the editor reads them: x^2^, H~2~O (attached to the text
@@ -45,12 +49,26 @@ def md_runs(text: str) -> list[tuple[str, dict]]:
     """Split one line of Markdown into (text, style) runs: bold, italic, code, link, strike,
     superscript and subscript."""
     runs: list[tuple[str, dict]] = []
-    for part in _INLINE.split(text):
-        if not part:
+    # Hide escaped delimiters from the style matcher without changing offsets.
+    # A code span consumes its backslashes literally.
+    masked = _CODE_OR_ESCAPE.sub(lambda m: "xx" if m[1] else m[0], text) if "\\" in text else text
+    pos = 0
+    for match in _INLINE.finditer(masked):
+        if match.start() > pos:
+            runs.append((_ESCAPE.sub(r"\1", text[pos:match.start()]), {}))
+        raw = text[match.start():match.end()]
+        pos = match.end()
+        if raw.startswith("`"):
+            runs.append((raw[1:-1], {"code": True}))
             continue
-        if part.startswith(("**", "__")) and len(part) > 4:
+        if raw.startswith("["):
+            split = match[0].index("](")
+            runs.append((_ESCAPE.sub(r"\1", raw[1:split]), {"link": _ESCAPE.sub(r"\1", raw[split + 2:-1])}))
+            continue
+        part = _ESCAPE.sub(r"\1", raw)
+        if match[0].startswith(("**", "__")) and len(part) > 4:
             runs.append((part[2:-2], {"bold": True}))
-        elif part.startswith("~~"):
+        elif match[0].startswith("~~"):
             runs.append((part[2:-2], {"strike": True}))
         elif part.startswith(("<sup>", "<sub>")):
             runs.append((part[5:-6], {"sup" if part[3] == "p" else "sub": True}))
@@ -58,15 +76,12 @@ def md_runs(text: str) -> list[tuple[str, dict]]:
             runs.append((part[1:-1], {"sup": True}))
         elif part[0] == "~" and part[-1] == "~" and len(part) > 2:
             runs.append((part[1:-1], {"sub": True}))
-        elif part.startswith("`"):
-            runs.append((part[1:-1], {"code": True}))
-        elif part.startswith("["):
-            m = re.match(r"\[([^\]]+)\]\(([^)]+)\)", part)
-            runs.append((m.group(1), {"link": m.group(2)}) if m else (part, {}))
         elif part[0] in "*_" and part[-1] == part[0] and len(part) > 2:
             runs.append((part[1:-1], {"italic": True}))
         else:
             runs.append((part, {}))
+    if pos < len(text):
+        runs.append((_ESCAPE.sub(r"\1", text[pos:]), {}))
     return runs
 
 

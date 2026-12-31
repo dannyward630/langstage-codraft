@@ -474,3 +474,11 @@ def test_accept_and_reject_give_back_the_exact_text_107(tmp_path, then, now):
     for t in body(data).iter(q("t"), q("delText")):
         if t.text and t.text != t.text.strip():
             assert t.get("{http://www.w3.org/XML/1998/namespace}space") == "preserve"
+
+
+def test_redline_keeps_literal_clause_number(store):
+    did = store.create_document("Agreement")["id"]
+    cp = store.create_checkpoint(did, "Before")
+    store.insert_block(did, "text", {"markdown": r"1\. The Recipient agrees."})
+    red = export(store, did, store.redline_since(did, cp["id"]))
+    assert words(red, "ins") == ["1.", "The", "Recipient", "agrees."]

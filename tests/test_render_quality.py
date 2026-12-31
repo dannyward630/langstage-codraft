@@ -246,3 +246,33 @@ def test_importing_a_markdown_table_keeps_its_column_alignment():
     assert table["content"]["align"] == ["left", "right"]
     plain = importers.from_markdown("| Item | Cost |\n|---|---|\n| Vans | $1.2m |\n")
     assert "align" not in next(b for b in plain.blocks if b["type"] == "table")["content"]
+
+
+def test_imported_punctuation_survives_office_exports(store):
+    from pptx import Presentation
+
+    lines = ["1. The Recipient agrees.", "Between [Company Name] and [Investor].",
+             "Signed: ____________", "Rate * 2 and *see note"]
+    original = docx.Document()
+    for line in lines:
+        original.add_paragraph(line)
+    buf = io.BytesIO()
+    original.save(buf)
+    did = store.create_document("Contract")["id"]
+    items = []
+    for i, b in enumerate(importers.from_docx(buf.getvalue()).blocks):
+        block = store.insert_block(did, b["type"], b["content"])
+        items.append(dict(id=block["id"], x=20, y=50*i, w=700, h=50, fragment=False))
+    word = docx.Document(io.BytesIO(exporters.to_docx(store, did, {}, [])))
+    slides = {"page_px": [800, 600], "pages": [{"items": items}]}
+    ppt = Presentation(io.BytesIO(exporters.to_pptx(store, did, slides)))
+    assert [p.text for p in word.paragraphs if p.text] == lines
+    assert [shape.text for shape in ppt.slides[0].shapes] == lines
+
+
+def test_escaped_punctuation_and_inline_styles():
+    runs = exporters.md_runs(r"\$5 a\_b C:\docs `a\_b` **a\*b** [a\]b](c\)d)")
+    assert runs == [(r"$5 a_b C:\docs ", {}), (r"a\_b", {"code": True}), (" ", {}),
+                    ("a*b", {"bold": True}), (" ", {}), ("a]b", {"link": "c)d"})]
+    assert exporters.md_runs(r"*\*long\**") == [("*long*", {"italic": True})]
+    assert exporters.md_runs(r"\\**bold**") == [("\\", {}), ("bold", {"bold": True})]
